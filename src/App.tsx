@@ -900,24 +900,23 @@ export default function App() {
         throw new Error("La clé API Gemini n'est pas configurée.");
       }
 
-      // Liste des modèles DÉTECTÉS via votre diagnostic (Vérifié !)
+      // Modèles Gemini actifs à essayer par ordre de priorité
       const modelsToTry = [
-        "gemini-3.1-flash",
         "gemini-3.0-flash",
-        "gemini-2.5-flash",
-        "gemini-2.0-flash"
+        "gemini-3-flash-preview",
+        "gemini-2.5-flash"
       ];
 
       let lastError: any = null;
+      const modelErrors: string[] = [];
       let result: any = null;
 
       for (let i = 0; i < modelsToTry.length; i++) {
         const modelName = modelsToTry[i];
         try {
           if (i > 0) {
-            console.log("[IA] Pause de 2s avant nouvel essai...");
-            setExtractStep("Surcharge... Nouvelle tentative...");
-            await new Promise(r => setTimeout(r, 2000));
+            console.log("[IA] Tentative avec le modèle suivant...");
+            setExtractStep(`Nouvelle tentative (${modelName})...`);
           }
 
           console.log(`[IA] Tentative ${i + 1} avec : ${modelName}...`);
@@ -932,7 +931,7 @@ export default function App() {
                 { text: "Extract the following fields from this intervention form. IMPORTANT: For dates (dateSaisie, dateExecution, dateDemande, dateDevis), extract the value and convert it strictly into YYYY-MM-DD format. Output the response strictly as a JSON object with these keys: dateSaisie, numeroBon, demandeur, refBatiment, dateDemande, dateDevis, lieu, etage, piece, demande, description, atelier, dateExecution, travauxRealises, tempsPasse, nomIntervenant." }
               ]
             }],
-            generationConfig: { response_mime_type: "application/json" }
+            generationConfig: { responseMimeType: "application/json" }
           };
 
           const fetchPromise = fetch(url, {
@@ -949,7 +948,11 @@ export default function App() {
 
           if (!responseRaw.ok) {
             const errorText = await responseRaw.text();
-            throw new Error(errorText);
+            // Pause uniquement si surcharge/rate-limit (429/503), pas si le modèle est introuvable (404)
+            if (responseRaw.status === 429 || responseRaw.status === 503) {
+              await new Promise(r => setTimeout(r, 2000));
+            }
+            throw new Error(`[${responseRaw.status}] ${errorText}`);
           }
 
           result = await responseRaw.json();
@@ -957,12 +960,17 @@ export default function App() {
           break; // Sortie de la boucle si succès
         } catch (err: any) {
           console.warn(`[IA] Échec avec ${modelName}:`, err.message);
+          modelErrors.push(`${modelName}: ${err.message}`);
           lastError = err;
-          // Si c'est le dernier modèle, on laisse l'erreur remonter au bloc catch principal
         }
       }
 
-      if (!result) throw lastError;
+      if (!result) {
+        if (modelErrors.length > 1) {
+          console.error("[IA] Tous les modèles ont échoué:", modelErrors);
+        }
+        throw lastError;
+      }
       console.log("[Diagnostic] Réponse finale reçue de l'IA !");
 
       const responseText = result.candidates?.[0]?.content?.parts?.[0]?.text;
